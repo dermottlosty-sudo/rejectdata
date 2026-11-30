@@ -451,6 +451,21 @@
             max-height: 60vh;
             overflow-y: auto;
         }
+        #missingShipmentModal .modal-box {
+            max-width: 900px;
+            width: 95%;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+        #missingShipmentModal table td,
+        #missingShipmentModal table th {
+            padding: 6px 10px;
+            font-size: 0.75rem;
+        }
+        #missingShipmentModal .modal-table-wrap {
+            max-height: 60vh;
+            overflow-y: auto;
+        }
         .supplier-bar-clickable {
             cursor: pointer;
         }
@@ -781,6 +796,35 @@
             </div>
             <div class="mt-4 flex justify-end">
                 <button onclick="closeSupplierDetailModal()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold transition">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MISSING SHIPMENT DATE MODAL -->
+    <div id="missingShipmentModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4 hidden">
+        <div class="modal-box bg-white rounded-2xl shadow-2xl border border-slate-200 p-6 relative">
+            <button onclick="closeMissingShipmentModal()" class="absolute top-4 right-4 text-slate-400 hover:text-slate-600 transition text-xl">✕</button>
+            <h3 class="text-lg font-bold text-slate-800 mb-2">Records Missing Shipment Date</h3>
+            <p id="missingShipmentModalSubtitle" class="text-xs text-slate-500 mb-4"></p>
+            <div class="modal-table-wrap border border-slate-200 rounded-xl overflow-x-auto">
+                <table class="w-full text-left text-xs text-slate-600">
+                    <thead class="bg-slate-50 text-slate-700 uppercase tracking-wider border-b border-slate-200 font-bold sticky top-0">
+                        <tr>
+                            <th class="px-4 py-2">Row</th>
+                            <th class="px-4 py-2">Movement Date</th>
+                            <th class="px-4 py-2">Supplier</th>
+                            <th class="px-4 py-2">Pole Description</th>
+                            <th class="px-4 py-2">Reason</th>
+                            <th class="px-4 py-2">Shipment Date</th>
+                            <th class="px-4 py-2 text-center">Qty</th>
+                            <th class="px-4 py-2 text-right">Value (€)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="missingShipmentModalBody" class="divide-y divide-slate-200"></tbody>
+                </table>
+            </div>
+            <div class="mt-4 flex justify-end">
+                <button onclick="closeMissingShipmentModal()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold transition">Close</button>
             </div>
         </div>
     </div>
@@ -1229,6 +1273,19 @@
             <div id="supplierReviewControls" class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                 <h2 class="text-lg font-bold text-slate-900 mb-4">📋 Supplier Performance Review</h2>
                 <p class="text-xs text-slate-500 mb-4">Select one or more suppliers and a date range to generate a summary for your annual review meetings. <span class="font-medium text-red-600">Damage records are excluded</span> because they are not claimable. Cutback costs are now included.</p>
+                <div class="flex flex-wrap items-center gap-3 mb-4">
+                    <label class="inline-flex items-center cursor-pointer text-xs font-bold text-slate-700 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 hover:bg-slate-100 transition">
+                        <input type="checkbox" id="excludeStaleShipmentToggle" onchange="onExcludeStaleShipmentToggle(this)" class="rounded text-blue-600 focus:ring-blue-500 mr-2">
+                        Exclude shipment dates older than 180 days
+                    </label>
+                    <div id="missingShipmentChip" class="hidden">
+                        <button type="button" onclick="openMissingShipmentModal()" class="inline-flex items-center gap-2 bg-white border border-amber-300 text-amber-800 text-xs font-semibold px-3 py-2 rounded-lg shadow-sm hover:bg-amber-50 transition">
+                            <span>⚠️</span>
+                            <span><span id="missingShipmentCount">0</span> records missing Shipment Date</span>
+                            <span class="text-amber-500 font-bold">›</span>
+                        </button>
+                    </div>
+                </div>
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
                     <div>
                         <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Suppliers</label>
@@ -1489,6 +1546,8 @@
         let fabReasonEnabledCategories = ['Defective Pole', 'Boiler Fuel', 'Cutback / Resized'];
         let hideSummary = false;
         let currentWeekData = [];
+        let excludeStaleShipments = false;
+        let currentMissingShipmentRows = [];
 
         const GITHUB_DATA_URL = 'https://raw.githubusercontent.com/dermottlosty-sudo/rejectdata/refs/heads/main/data/data.csv';
         const GITHUB_PRICES_URL = 'https://raw.githubusercontent.com/dermottlosty-sudo/rejectdata/refs/heads/main/prices.csv';
@@ -1635,6 +1694,36 @@
             return monthsName[m - 1] + ' ' + y;
         }
 
+        var SHIPMENT_WINDOW_DAYS = 180;
+
+        function getShipmentDateRaw(row) {
+            if (!row) return '';
+            var keys = ['Shipment Date', 'ShipmentDate', 'Shipment_Date', 'Shipment date'];
+            for (var i = 0; i < keys.length; i++) {
+                var v = row[keys[i]];
+                if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+            }
+            return '';
+        }
+
+        function hasUsableShipmentDate(rec) {
+            return !!(rec && rec.shipDate && !isNaN(rec.shipDate.getTime()));
+        }
+
+        function daysSinceShipment(shipDate) {
+            if (!shipDate || isNaN(shipDate.getTime())) return NaN;
+            var today = new Date();
+            today.setHours(0, 0, 0, 0);
+            var ship = new Date(shipDate.getTime());
+            ship.setHours(0, 0, 0, 0);
+            return Math.floor((today.getTime() - ship.getTime()) / 86400000);
+        }
+
+        function isWithinShipmentWindow(shipDate) {
+            if (!shipDate || isNaN(shipDate.getTime())) return false;
+            return daysSinceShipment(shipDate) <= SHIPMENT_WINDOW_DAYS;
+        }
+
         // ============================================================
         // 5a. NORMALIZE WHITESPACE
         // ============================================================
@@ -1754,6 +1843,8 @@
                 var supplier = String(row['Supplier'] || row['From'] || '').trim() || 'Unknown';
                 var dateStr = (row['Date'] || '').toString().trim();
                 var dateObj = parseUKDate(dateStr);
+                var shipmentDateRaw = getShipmentDateRaw(row);
+                var shipmentDateObj = parseUKDate(shipmentDateRaw);
 
                 // Exclude non-pole items: plugs, stand-alone, inventory movements, fencing products
                 if (rawDesc.toLowerCase().includes('plug') || productType.includes('POLE PLUG')) return;
@@ -1784,7 +1875,9 @@
                         _supplier: supplier,
                         _submittedBy: cleanFabricatorName(row['Submitted By'] || ''),
                         _type: type,
-                        _quantity: 1 // each entry represents one pole
+                        _quantity: 1, // each entry represents one pole
+                        _shipmentDate: shipmentDateObj,
+                        _shipmentDateRaw: shipmentDateRaw
                     });
                 }
             });
@@ -1826,6 +1919,8 @@
                 var movementReason = (row['Movement Reason'] || '').toString().trim();
                 var supplier = String(row['Supplier'] || row['From'] || '').trim() || 'Unknown';
                 var dateStr = (row['Date'] || '').toString().trim();
+                var shipmentDateRaw = getShipmentDateRaw(originalRow) || getShipmentDateRaw(row);
+                var shipmentDateObj = parseUKDate(shipmentDateRaw);
                 var rawSubmitted = String(originalRow['Submitted By'] || originalRow['Submitted_By'] || originalRow[
                     'SubmittedBy'] || row['Submitted By'] || row['Submitted_By'] || row['SubmittedBy'] || '').trim() ||
                     'Unknown';
@@ -1963,7 +2058,10 @@
                     fabricator: fabricator,
                     poleClass: cutbackData ? cutbackData.poleClass : extractPoleClass(rawDesc),
                     rawDesc: originalRawDesc || rawDesc || 'Unknown Pole',
-                    movementReason: movementReason || 'Unknown Reason'
+                    movementReason: movementReason || 'Unknown Reason',
+                    srcRow: index + 1,
+                    shipDateRaw: shipmentDateRaw,
+                    shipDate: shipmentDateObj
                 };
 
                 if (cutbackData) {
@@ -4026,6 +4124,63 @@
             });
         }
 
+        function onExcludeStaleShipmentToggle(el) {
+            excludeStaleShipments = !!(el && el.checked);
+            if (rawDataset.length > 0) {
+                generateSupplierReview();
+            } else {
+                updateMissingShipmentChip();
+            }
+        }
+
+        function updateMissingShipmentChip() {
+            var chip = document.getElementById('missingShipmentChip');
+            var countEl = document.getElementById('missingShipmentCount');
+            if (!chip || !countEl) return;
+            var count = currentMissingShipmentRows.length;
+            countEl.textContent = count;
+            if (excludeStaleShipments && count > 0) {
+                chip.classList.remove('hidden');
+            } else {
+                chip.classList.add('hidden');
+            }
+        }
+
+        function openMissingShipmentModal() {
+            var modal = document.getElementById('missingShipmentModal');
+            var body = document.getElementById('missingShipmentModalBody');
+            var subtitle = document.getElementById('missingShipmentModalSubtitle');
+            var rows = currentMissingShipmentRows.slice().sort(function(a, b) { return a.srcRow - b.srcRow; });
+            if (rows.length === 0) {
+                body.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-slate-400">No records are missing a Shipment Date for the current selection.</td></tr>';
+            } else {
+                var html = '';
+                rows.forEach(function(d) {
+                    var dateStr = d.dt ? formatDateLabel(d.dt) : 'Unknown';
+                    var desc = d.rawDesc || d.originalDesc || 'Unknown';
+                    var reason = d.movementReason || d.r || 'Unknown';
+                    var shipRaw = d.shipDateRaw ? d.shipDateRaw : '<span class="text-red-500 font-semibold">blank</span>';
+                    html += '<tr class="hover:bg-slate-50">' +
+                        '<td class="px-4 py-2 text-slate-400 font-medium">' + d.srcRow + '</td>' +
+                        '<td class="px-4 py-2">' + dateStr + '</td>' +
+                        '<td class="px-4 py-2 font-medium">' + d.s + '</td>' +
+                        '<td class="px-4 py-2">' + desc + '</td>' +
+                        '<td class="px-4 py-2">' + reason + '</td>' +
+                        '<td class="px-4 py-2">' + shipRaw + '</td>' +
+                        '<td class="px-4 py-2 text-center">' + d.q + '</td>' +
+                        '<td class="px-4 py-2 text-right">' + d.l.toFixed(2) + '</td>' +
+                        '</tr>';
+                });
+                body.innerHTML = html;
+            }
+            subtitle.textContent = rows.length + ' record(s) with a blank or unreadable Shipment Date. These are excluded from the figures while the 180-day filter is on.';
+            modal.classList.remove('hidden');
+        }
+
+        function closeMissingShipmentModal() {
+            document.getElementById('missingShipmentModal').classList.add('hidden');
+        }
+
         function generateSupplierReview() {
             const select = document.getElementById('supplierReviewSelect');
             const selectedSuppliers = Array.from(select.selectedOptions).map(o => o.value);
@@ -4044,13 +4199,16 @@
                 return;
             }
 
+            currentMissingShipmentRows = [];
             const supplierData = {};
             selectedSuppliers.forEach(sup => {
                 // All processed rows for this supplier in date range (using allRowsCache)
                 const processedRows = allRowsCache.filter(row => {
                     if (!row._parsedDate || isNaN(row._parsedDate.getTime())) return false;
                     if (row._supplier !== sup) return false;
-                    return row._parsedDate >= fromDate && row._parsedDate <= toDate;
+                    if (row._parsedDate < fromDate || row._parsedDate > toDate) return false;
+                    if (excludeStaleShipments && !isWithinShipmentWindow(row._shipmentDate)) return false;
+                    return true;
                 });
 
                 // Reject rows (Defective + Boiler) – exclude damage
@@ -4060,6 +4218,10 @@
                     if (d.dt < fromDate || d.dt > toDate) return false;
                     const reason = (d.movementReason || '').toLowerCase();
                     if (reason.includes('damage')) return false;
+                    if (excludeStaleShipments) {
+                        if (!hasUsableShipmentDate(d)) { currentMissingShipmentRows.push(d); return false; }
+                        if (!isWithinShipmentWindow(d.shipDate)) return false;
+                    }
                     return true;
                 });
 
@@ -4070,6 +4232,10 @@
                     if (d.dt < fromDate || d.dt > toDate) return false;
                     const reason = (d.movementReason || '').toLowerCase();
                     if (reason.includes('damage')) return false;
+                    if (excludeStaleShipments) {
+                        if (!hasUsableShipmentDate(d)) { currentMissingShipmentRows.push(d); return false; }
+                        if (!isWithinShipmentWindow(d.shipDate)) return false;
+                    }
                     return true;
                 });
 
@@ -4152,6 +4318,7 @@
                 };
             });
 
+            updateMissingShipmentChip();
             renderSupplierReviewCards(supplierData);
             renderSupplierReviewChart(supplierData);
             renderSupplierReviewTable(supplierData);
