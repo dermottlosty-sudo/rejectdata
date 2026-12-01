@@ -4587,5 +4587,435 @@
         };
     </script>
 
+<script>
+/*
+ * Supplier Review engine.
+ *
+ * Injected into the analytics page after its own script so it replaces the
+ * Supplier Review calculation and rendering. Operational figures stay on
+ * Movement Date; claimability is decided separately from Shipment Date age and
+ * the damage reason codes.
+ *
+ * Rules:
+ *  - Processed / Rejects / Reject Rate / Cutbacks / losses: Movement Date only.
+ *  - 180-day rule off: every reject reason counts in Rejects, Reject Rate and Reject Loss.
+ *  - 180-day rule on: damage reasons (DAM, DT, BP) and rejects shipped more than 180 days
+ *    ago are dropped from Rejects, Reject Rate and Reject Loss, on the cards and in the table.
+ *  - Claimable reject loss keeps the strict claim rules (damage reasons never claimable).
+ *  - Rejects with a missing or unreadable Shipment Date are listed, never counted as claimable.
+ */
+/* global showToast, allRowsCache, rawDataset, monthsName, renderSupplierReviewChart */
+(function () {
+    'use strict';
+
+    var SHIPMENT_WINDOW_DAYS = 180;
+    var DAMAGE_CODES = ['dam', 'dt', 'bp'];
+    var missingRows = [];
+
+    // Existing behaviour for cutbacks: damage records are not costed.
+    function isExcludedFromTotals(reason) {
+        return String(reason || '').toLowerCase().indexOf('damage') !== -1;
+    }
+
+    // Claim rules: DAM - Damage, DT - Damaged Tip and BP - Broken Pole are never claimable.
+    function isDamageReason(reason) {
+        var r = String(reason || '').toLowerCase().trim();
+        if (!r) return false;
+        var code = r.indexOf(' - ') !== -1 ? r.split(' - ')[0].trim() : r;
+        if (DAMAGE_CODES.indexOf(code) !== -1) return true;
+        return r.indexOf('damage') !== -1 || r.indexOf('damaged tip') !== -1 || r.indexOf('broken pole') !== -1;
+    }
+
+    function hasUsableShipmentDate(rec) {
+        return !!(rec && rec.shipDate && !isNaN(rec.shipDate.getTime()));
+    }
+
+    function daysSinceShipment(shipDate) {
+        if (!shipDate || isNaN(shipDate.getTime())) return NaN;
+        var today = new Date();
+        today.setHours(0, 0, 0, 0);
+        var ship = new Date(shipDate.getTime());
+        ship.setHours(0, 0, 0, 0);
+        return Math.floor((today.getTime() - ship.getTime()) / 86400000);
+    }
+
+    function isWithinShipmentWindow(shipDate) {
+        if (!shipDate || isNaN(shipDate.getTime())) return false;
+        return daysSinceShipment(shipDate) <= SHIPMENT_WINDOW_DAYS;
+    }
+
+    function isShipmentFilterOn() {
+        var el = document.getElementById('excludeStaleShipmentToggle');
+        return !!(el && el.checked);
+    }
+
+    function claimColumnLabel() {
+        return isShipmentFilterOn()
+            ? 'Claim > €100 (≤180 days; damage excluded)'
+            : 'Claim > €100 (all reject reasons)';
+    }
+
+    function claimBasisNote() {
+        return isShipmentFilterOn()
+            ? 'Rejects, reject rate and reject loss exclude all damage reasons (DAM - Damage, DT - Damaged Tip, BP - Broken Pole) and rejects shipped more than 180 days ago or with no Shipment Date. Claimable reject loss matches.'
+            : 'Rejects, reject rate and reject loss count every reject reason. Claimable reject loss excludes all damage reasons; the 180-day shipment rule is off, so shipment age is not applied.';
+    }
+
+    function sumBy(rows, field) {
+        return rows.reduce(function (total, row) { return total + row[field]; }, 0);
+    }
+
+    function formatDateLabel(date) {
+        return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function generateSupplierReview() {
+        var select = document.getElementById('supplierReviewSelect');
+        var selectedSuppliers = Array.from(select.selectedOptions).map(function (o) { return o.value; });
+        if (selectedSuppliers.length === 0) {
+            showToast('Please select at least one supplier.', true);
+            return;
+        }
+        var fromDate = new Date(document.getElementById('supplierReviewFrom').value);
+        var toDate = new Date(document.getElementById('supplierReviewTo').value);
+        if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime())) {
+            showToast('Please select valid from/to dates.', true);
+            return;
+        }
+        if (fromDate > toDate) {
+            showToast('From date must be before To date.', true);
+            return;
+        }
+
+        var filterOn = isShipmentFilterOn();
+        var seenMissing = {};
+        var supplierData = {};
+        missingRows = [];
+
+        selectedSuppliers.forEach(function (sup) {
+            // Operational rows: Movement Date only, so the 180-day rule never moves Processed.
+            var processedRows = allRowsCache.filter(function (row) {
+                if (!row._parsedDate || isNaN(row._parsedDate.getTime())) return false;
+                if (row._supplier !== sup) return false;
+                return row._parsedDate >= fromDate && row._parsedDate <= toDate;
+            });
+
+            // Rejects (Defective + Boiler) over the Movement Date period.
+            var rejectBase = rawDataset.filter(function (d) {
+                if (d.s !== sup) return false;
+                if (d.c !== 'Defective Pole' && d.c !== 'Boiler Fuel') return false;
+                if (d.dt < fromDate || d.dt > toDate) return false;
+                return true;
+            });
+
+            // Damage reasons are never claimable, whatever the toggle says.
+            var claimBase = rejectBase.filter(function (d) { return !isDamageReason(d.movementReason); });
+
+            // The 180-day rule drops damage reasons and out-of-window shipments when on.
+            var windowRows = claimBase.filter(function (d) {
+                if (!filterOn) return true;
+                if (!hasUsableShipmentDate(d)) {
+                    if (!seenMissing[d.srcRow]) {
+                        seenMissing[d.srcRow] = true;
+                        missingRows.push(d);
+                    }
+                    return false;
+                }
+                return isWithinShipmentWindow(d.shipDate);
+            });
+
+            // Rejects / rate / reject loss: everything when off, filtered when on.
+            var rejectRows = filterOn ? windowRows : rejectBase;
+            var claimRows = windowRows;
+
+            // Cutbacks: full Movement Date period, damage not costed.
+            var cutbackRows = rawDataset.filter(function (d) {
+                if (d.s !== sup) return false;
+                if (d.c !== 'Cutback / Resized') return false;
+                if (d.dt < fromDate || d.dt > toDate) return false;
+                return !isExcludedFromTotals(d.movementReason);
+            });
+
+            var monthMap = {};
+            function bucket(year, month) {
+                var key = year + '-' + String(month).padStart(2, '0');
+                if (!monthMap[key]) {
+                    monthMap[key] = {
+                        year: year, month: month,
+                        processed: 0, rejects: 0, rejectLoss: 0,
+                        claimRejectLoss: 0, cutbacks: 0, cutbackLoss: 0
+                    };
+                }
+                return monthMap[key];
+            }
+
+            processedRows.forEach(function (row) {
+                bucket(row._parsedDate.getFullYear(), row._parsedDate.getMonth() + 1).processed += 1;
+            });
+            rejectRows.forEach(function (d) {
+                var b = bucket(d.y, d.m);
+                b.rejects += d.q;
+                b.rejectLoss += d.l;
+            });
+            claimRows.forEach(function (d) {
+                bucket(d.y, d.m).claimRejectLoss += d.l;
+            });
+            cutbackRows.forEach(function (d) {
+                var b = bucket(d.y, d.m);
+                b.cutbacks += d.q;
+                b.cutbackLoss += d.l;
+            });
+
+            var monthly = Object.keys(monthMap).sort().map(function (key) {
+                var m = monthMap[key];
+                return {
+                    key: key,
+                    year: m.year,
+                    month: m.month,
+                    processed: m.processed,
+                    rejects: m.rejects,
+                    rejectLoss: m.rejectLoss,
+                    claimRejectLoss: m.claimRejectLoss,
+                    cutbacks: m.cutbacks,
+                    cutbackLoss: m.cutbackLoss,
+                    rate: m.processed > 0 ? (m.rejects / m.processed) * 100 : 0
+                };
+            });
+
+            var reasonCount = {};
+            rejectRows.forEach(function (d) {
+                var reason = d.movementReason || 'Unknown';
+                reasonCount[reason] = (reasonCount[reason] || 0) + d.q;
+            });
+            var topReasons = Object.entries(reasonCount)
+                .sort(function (a, b) { return b[1] - a[1]; })
+                .slice(0, 3)
+                .map(function (entry) { return entry[0]; });
+
+            var totalProcessed = processedRows.length;
+            var totalRejects = sumBy(rejectRows, 'q');
+            var totalRejectLoss = sumBy(rejectRows, 'l');
+            var totalClaimRejectLoss = sumBy(claimRows, 'l');
+            var totalCutbacks = sumBy(cutbackRows, 'q');
+            var totalCutbackLoss = sumBy(cutbackRows, 'l');
+
+            supplierData[sup] = {
+                monthly: monthly,
+                topReasons: topReasons,
+                totalProcessed: totalProcessed,
+                totalRejects: totalRejects,
+                totalRejectLoss: totalRejectLoss,
+                totalClaimRejectLoss: totalClaimRejectLoss,
+                totalCutbacks: totalCutbacks,
+                totalCutbackLoss: totalCutbackLoss,
+                totalRate: totalProcessed > 0 ? (totalRejects / totalProcessed) * 100 : 0
+            };
+        });
+
+        updateMissingShipmentChip();
+        renderSupplierReviewCards(supplierData);
+        renderSupplierReviewChart(supplierData);
+        renderSupplierReviewTable(supplierData);
+    }
+
+    function updateMissingShipmentChip() {
+        var chip = document.getElementById('missingShipmentChip');
+        var countEl = document.getElementById('missingShipmentCount');
+        if (!chip || !countEl) return;
+        countEl.textContent = missingRows.length;
+        if (isShipmentFilterOn() && missingRows.length > 0) {
+            chip.classList.remove('hidden');
+        } else {
+            chip.classList.add('hidden');
+        }
+    }
+
+    function openMissingShipmentModal() {
+        var modal = document.getElementById('missingShipmentModal');
+        var body = document.getElementById('missingShipmentModalBody');
+        var subtitle = document.getElementById('missingShipmentModalSubtitle');
+        var rows = missingRows.slice().sort(function (a, b) { return a.srcRow - b.srcRow; });
+        if (rows.length === 0) {
+            body.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-slate-400">No rejects are missing a Shipment Date for the current selection.</td></tr>';
+        } else {
+            body.innerHTML = rows.map(function (d) {
+                var desc = d.rawDesc || 'Unknown';
+                var reason = d.movementReason || 'Unknown';
+                var shipRaw = d.shipDateRaw
+                    ? d.shipDateRaw
+                    : '<span class="text-red-500 font-semibold">blank</span>';
+                return '<tr class="hover:bg-slate-50">' +
+                    '<td class="px-4 py-2 text-slate-400 font-medium">' + d.srcRow + '</td>' +
+                    '<td class="px-4 py-2">' + (d.dt ? formatDateLabel(d.dt) : 'Unknown') + '</td>' +
+                    '<td class="px-4 py-2 font-medium">' + d.s + '</td>' +
+                    '<td class="px-4 py-2">' + desc + '</td>' +
+                    '<td class="px-4 py-2">' + reason + '</td>' +
+                    '<td class="px-4 py-2">' + shipRaw + '</td>' +
+                    '<td class="px-4 py-2 text-center">' + d.q + '</td>' +
+                    '<td class="px-4 py-2 text-right">' + d.l.toFixed(2) + '</td>' +
+                    '</tr>';
+            }).join('');
+        }
+        subtitle.textContent = rows.length + ' reject record(s) with a blank or unreadable Shipment Date. They cannot be assessed against the 180-day rule, so they are left out of the filtered reject figures.';
+        modal.classList.remove('hidden');
+    }
+
+    function closeMissingShipmentModal() {
+        document.getElementById('missingShipmentModal').classList.add('hidden');
+    }
+
+    function renderSupplierReviewCards(supplierData) {
+        var container = document.getElementById('supplierReviewCards');
+        var html = '';
+        Object.keys(supplierData).forEach(function (sup) {
+            var data = supplierData[sup];
+            var rateColor = data.totalRate > 5 ? 'text-red-600' : data.totalRate > 2 ? 'text-amber-600' : 'text-emerald-600';
+            html +=
+                '<div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 supplier-review-card border-l-4 border-l-blue-500">' +
+                    '<h4 class="font-bold text-slate-800 text-lg">' + sup + '</h4>' +
+                    '<div class="grid grid-cols-2 gap-2 mt-3">' +
+                        '<div><span class="text-xs text-slate-400">Processed</span><br><span class="font-bold text-slate-800">' + data.totalProcessed + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Rejects</span><br><span class="font-bold text-slate-800">' + data.totalRejects + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Reject Rate</span><br><span class="font-bold ' + rateColor + '">' + data.totalRate.toFixed(2) + '%</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Reject Loss (€)</span><br><span class="font-bold text-slate-800">' + data.totalRejectLoss.toFixed(2) + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Claimable Reject Loss (€)</span><br><span class="font-bold text-blue-700">' + data.totalClaimRejectLoss.toFixed(2) + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Cutbacks</span><br><span class="font-bold text-slate-800">' + data.totalCutbacks + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Cutback Loss (€)</span><br><span class="font-bold text-slate-800">' + data.totalCutbackLoss.toFixed(2) + '</span></div>' +
+                    '</div>' +
+                    '<p class="text-[11px] text-slate-400 mt-3 leading-snug">' + claimBasisNote() + '</p>' +
+                    '<div class="mt-2">' +
+                        '<span class="text-xs text-slate-400">Top reasons:</span> ' +
+                        (data.topReasons.map(function (r) { return '<span class="reason-badge">' + r + '</span>'; }).join('') || '<span class="text-xs text-slate-400">None</span>') +
+                    '</div>' +
+                '</div>';
+        });
+        container.innerHTML = html || '<div class="col-span-full text-center text-slate-400 py-8">No data for selected suppliers/date range.</div>';
+    }
+
+    function ensureClaimHeader() {
+        var headRow = document.querySelector('#supplierReviewTable thead tr');
+        if (!headRow) return;
+        if (!headRow.querySelector('th[data-claimable]')) {
+            var th = document.createElement('th');
+            th.className = 'px-4 py-3 text-right';
+            th.setAttribute('data-claimable', '1');
+            th.textContent = 'Claimable Reject Loss (€)';
+            headRow.insertBefore(th, headRow.lastElementChild);
+        }
+        headRow.lastElementChild.textContent = claimColumnLabel();
+        headRow.lastElementChild.className = 'px-4 py-3 text-center';
+
+        var headings = document.querySelectorAll('#view-supplier-review h3');
+        for (var i = 0; i < headings.length; i++) {
+            if (headings[i].textContent.indexOf('Monthly Breakdown') !== -1 && headings[i].nextElementSibling) {
+                headings[i].nextElementSibling.textContent = 'Reject loss = Defective + Boiler over the Movement Date period. With the 180-day shipment rule off every reject reason counts; with it on, all damage reasons and rejects shipped more than 180 days ago are excluded. Claimable reject loss always excludes damage reasons. Total loss = reject loss + cutback loss.';
+                break;
+            }
+        }
+    }
+
+    function renderSupplierReviewTable(supplierData) {
+        ensureClaimHeader();
+        var tbody = document.getElementById('supplierReviewTableBody');
+        var rows = '';
+        var monthSet = new Set();
+        Object.keys(supplierData).forEach(function (sup) {
+            supplierData[sup].monthly.forEach(function (m) { monthSet.add(m.key); });
+        });
+        var sortedMonths = Array.from(monthSet).sort();
+
+        Object.keys(supplierData).forEach(function (sup) {
+            var data = supplierData[sup];
+            var monthMap = {};
+            data.monthly.forEach(function (m) { monthMap[m.key] = m; });
+
+            sortedMonths.forEach(function (key) {
+                var m = monthMap[key];
+                if (m) {
+                    var totalLoss = m.rejectLoss + m.cutbackLoss;
+                    var claim = m.claimRejectLoss > 100;
+                    rows +=
+                        '<tr class="hover:bg-slate-50">' +
+                            '<td class="px-4 py-2.5 font-bold text-slate-800">' + sup + '</td>' +
+                            '<td class="px-4 py-2.5">' + monthsName[m.month - 1] + ' ' + m.year + '</td>' +
+                            '<td class="px-4 py-2.5 text-right">' + m.processed + '</td>' +
+                            '<td class="px-4 py-2.5 text-right">' + m.rejects + '</td>' +
+                            '<td class="px-4 py-2.5 text-right">' + m.rate.toFixed(2) + '%</td>' +
+                            '<td class="px-4 py-2.5 text-right">' + m.rejectLoss.toFixed(2) + '</td>' +
+                            '<td class="px-4 py-2.5 text-right font-semibold text-blue-700">' + m.claimRejectLoss.toFixed(2) + '</td>' +
+                            '<td class="px-4 py-2.5 text-right">' + m.cutbacks + '</td>' +
+                            '<td class="px-4 py-2.5 text-right">' + m.cutbackLoss.toFixed(2) + '</td>' +
+                            '<td class="px-4 py-2.5 text-right">' + totalLoss.toFixed(2) + '</td>' +
+                            '<td class="px-4 py-2.5 text-center"><span class="' + (claim ? 'claim-highlight' : 'claim-ok') + '">' + (claim ? '⚠️ Yes' : '✓ No') + '</span></td>' +
+                        '</tr>';
+                } else {
+                    var parts = key.split('-');
+                    rows +=
+                        '<tr class="hover:bg-slate-50 text-slate-400">' +
+                            '<td class="px-4 py-2.5 font-bold text-slate-800">' + sup + '</td>' +
+                            '<td class="px-4 py-2.5">' + monthsName[parseInt(parts[1], 10) - 1] + ' ' + parts[0] + '</td>' +
+                            '<td class="px-4 py-2.5 text-right">0</td>' +
+                            '<td class="px-4 py-2.5 text-right">0</td>' +
+                            '<td class="px-4 py-2.5 text-right">0.00%</td>' +
+                            '<td class="px-4 py-2.5 text-right">0.00</td>' +
+                            '<td class="px-4 py-2.5 text-right">0.00</td>' +
+                            '<td class="px-4 py-2.5 text-right">0</td>' +
+                            '<td class="px-4 py-2.5 text-right">0.00</td>' +
+                            '<td class="px-4 py-2.5 text-right">0.00</td>' +
+                            '<td class="px-4 py-2.5 text-center"><span class="claim-ok">✓ No</span></td>' +
+                        '</tr>';
+                }
+            });
+        });
+
+        tbody.innerHTML = rows || '<tr><td colspan="11" class="text-center py-6 text-slate-400">No data available.</td></tr>';
+    }
+
+    function exportSupplierReview() {
+        var table = document.getElementById('supplierReviewTable');
+        var csv = 'Supplier,Month,Processed,Rejects,Reject Rate (%),Reject Loss (€),Claimable Reject Loss (€),Cutbacks,Cutback Loss (€),Total Loss (€),' + claimColumnLabel() + '\n';
+        var bodyRows = table.querySelectorAll('tbody tr');
+        bodyRows.forEach(function (row) {
+            var cells = row.querySelectorAll('td');
+            if (cells.length < 11) return;
+            var rowData = [];
+            cells.forEach(function (cell) {
+                rowData.push('"' + cell.textContent.trim().replace(/"/g, '""') + '"');
+            });
+            csv += rowData.join(',') + '\n';
+        });
+        var blob = new Blob([csv], { type: 'text/csv' });
+        var url = window.URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'supplier_review.csv';
+        a.click();
+        window.URL.revokeObjectURL(url);
+        showToast('📥 Exported supplier review CSV.', false);
+    }
+
+    window.generateSupplierReview = generateSupplierReview;
+    window.updateMissingShipmentChip = updateMissingShipmentChip;
+    window.openMissingShipmentModal = openMissingShipmentModal;
+    window.closeMissingShipmentModal = closeMissingShipmentModal;
+    window.renderSupplierReviewCards = renderSupplierReviewCards;
+    window.renderSupplierReviewTable = renderSupplierReviewTable;
+    window.exportSupplierReview = exportSupplierReview;
+
+    // If the page finished its own first render before this script loaded, redo it.
+    function refreshOnce() {
+        if (typeof rawDataset === 'undefined' || !rawDataset.length) return;
+        var headRow = document.querySelector('#supplierReviewTable thead tr');
+        if (headRow && headRow.querySelector('th[data-claimable]')) return;
+        generateSupplierReview();
+    }
+
+    if (document.readyState === 'complete') {
+        setTimeout(refreshOnce, 400);
+    } else {
+        window.addEventListener('load', function () { setTimeout(refreshOnce, 400); });
+    }
+})();
+</script>
 </body>
 </html>
