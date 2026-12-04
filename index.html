@@ -817,7 +817,7 @@
                             <th class="px-4 py-2">Reason</th>
                             <th class="px-4 py-2">Shipment Date</th>
                             <th class="px-4 py-2 text-center">Qty</th>
-                            <th class="px-4 py-2 text-right">Value (€)</th>
+                            <th class="px-4 py-2 text-right">Value (£)</th>
                         </tr>
                     </thead>
                     <tbody id="missingShipmentModalBody" class="divide-y divide-slate-200"></tbody>
@@ -1320,7 +1320,7 @@
                 <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center">
                     <div>
                         <h3 class="text-sm font-bold text-slate-800">Monthly Breakdown & Claim Indicator</h3>
-                        <p class="text-xs text-slate-400">Reject loss = Defective + Boiler (damage excluded). Claim > €100 based on reject loss only. Cutback losses shown separately.</p>
+                        <p class="text-xs text-slate-400">Reject loss = Defective + Boiler (damage excluded). Claim > £100 based on reject loss only. Cutback losses shown separately.</p>
                     </div>
                     <button onclick="exportSupplierReview()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs px-3.5 py-2 rounded-lg font-semibold transition border border-slate-300">📥 Export CSV</button>
                 </div>
@@ -1333,11 +1333,11 @@
                                 <th class="px-4 py-3 text-right">Processed</th>
                                 <th class="px-4 py-3 text-right">Rejects</th>
                                 <th class="px-4 py-3 text-right">Reject Rate</th>
-                                <th class="px-4 py-3 text-right">Reject Loss (€)</th>
+                                <th class="px-4 py-3 text-right">Reject Loss (£)</th>
                                 <th class="px-4 py-3 text-right">Cutbacks</th>
-                                <th class="px-4 py-3 text-right">Cutback Loss (€)</th>
-                                <th class="px-4 py-3 text-right">Total Loss (€)</th>
-                                <th class="px-4 py-3 text-center">Claim > €100?</th>
+                                <th class="px-4 py-3 text-right">Cutback Loss (£)</th>
+                                <th class="px-4 py-3 text-right">Total Loss (£)</th>
+                                <th class="px-4 py-3 text-center">Claim > £100?</th>
                             </tr>
                         </thead>
                         <tbody id="supplierReviewTableBody" class="divide-y divide-slate-200"></tbody>
@@ -4336,9 +4336,9 @@
                             <div><span class="text-xs text-slate-400">Processed</span><br><span class="font-bold text-slate-800">${data.totalProcessed}</span></div>
                             <div><span class="text-xs text-slate-400">Rejects</span><br><span class="font-bold text-slate-800">${data.totalRejects}</span></div>
                             <div><span class="text-xs text-slate-400">Reject Rate</span><br><span class="font-bold ${rateColor}">${data.totalRate.toFixed(2)}%</span></div>
-                            <div><span class="text-xs text-slate-400">Reject Loss (€)</span><br><span class="font-bold text-slate-800">${data.totalRejectLoss.toFixed(2)}</span></div>
+                            <div><span class="text-xs text-slate-400">Reject Loss (£)</span><br><span class="font-bold text-slate-800">${data.totalRejectLoss.toFixed(2)}</span></div>
                             <div><span class="text-xs text-slate-400">Cutbacks</span><br><span class="font-bold text-slate-800">${data.totalCutbacks}</span></div>
-                            <div><span class="text-xs text-slate-400">Cutback Loss (€)</span><br><span class="font-bold text-slate-800">${data.totalCutbackLoss.toFixed(2)}</span></div>
+                            <div><span class="text-xs text-slate-400">Cutback Loss (£)</span><br><span class="font-bold text-slate-800">${data.totalCutbackLoss.toFixed(2)}</span></div>
                         </div>
                         <div class="mt-2">
                             <span class="text-xs text-slate-400">Top reasons:</span>
@@ -4480,7 +4480,7 @@
 
         function exportSupplierReview() {
             const table = document.getElementById('supplierReviewTable');
-            let csv = 'Supplier,Month,Processed,Rejects,Reject Rate (%),Reject Loss (€),Cutbacks,Cutback Loss (€),Total Loss (€),Claim > €100?\n';
+            let csv = 'Supplier,Month,Processed,Rejects,Reject Rate (%),Reject Loss (£),Cutbacks,Cutback Loss (£),Total Loss (£),Claim > £100?\n';
             const rows = table.querySelectorAll('tbody tr');
             rows.forEach(row => {
                 const cells = row.querySelectorAll('td');
@@ -4651,8 +4651,8 @@
 
     function claimColumnLabel() {
         return isShipmentFilterOn()
-            ? 'Claim > €100 (≤180 days; damage excluded)'
-            : 'Claim > €100 (all reject reasons)';
+            ? 'Claim > £100 (≤180 days; damage excluded)'
+            : 'Claim > £100 (all reject reasons)';
     }
 
     function claimBasisNote() {
@@ -4877,10 +4877,10 @@
                         '<div><span class="text-xs text-slate-400">Processed</span><br><span class="font-bold text-slate-800">' + data.totalProcessed + '</span></div>' +
                         '<div><span class="text-xs text-slate-400">Rejects</span><br><span class="font-bold text-slate-800">' + data.totalRejects + '</span></div>' +
                         '<div><span class="text-xs text-slate-400">Reject Rate</span><br><span class="font-bold ' + rateColor + '">' + data.totalRate.toFixed(2) + '%</span></div>' +
-                        '<div><span class="text-xs text-slate-400">Reject Loss (€)</span><br><span class="font-bold text-slate-800">' + data.totalRejectLoss.toFixed(2) + '</span></div>' +
-                        '<div><span class="text-xs text-slate-400">Claimable Reject Loss (€)</span><br><span class="font-bold text-blue-700">' + data.totalClaimRejectLoss.toFixed(2) + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Reject Loss (£)</span><br><span class="font-bold text-slate-800">' + data.totalRejectLoss.toFixed(2) + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Claimable Reject Loss (£)</span><br><span class="font-bold text-blue-700">' + data.totalClaimRejectLoss.toFixed(2) + '</span></div>' +
                         '<div><span class="text-xs text-slate-400">Cutbacks</span><br><span class="font-bold text-slate-800">' + data.totalCutbacks + '</span></div>' +
-                        '<div><span class="text-xs text-slate-400">Cutback Loss (€)</span><br><span class="font-bold text-slate-800">' + data.totalCutbackLoss.toFixed(2) + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Cutback Loss (£)</span><br><span class="font-bold text-slate-800">' + data.totalCutbackLoss.toFixed(2) + '</span></div>' +
                     '</div>' +
                     '<p class="text-[11px] text-slate-400 mt-3 leading-snug">' + claimBasisNote() + '</p>' +
                     '<div class="mt-2">' +
@@ -4899,7 +4899,7 @@
             var th = document.createElement('th');
             th.className = 'px-4 py-3 text-right';
             th.setAttribute('data-claimable', '1');
-            th.textContent = 'Claimable Reject Loss (€)';
+            th.textContent = 'Claimable Reject Loss (£)';
             headRow.insertBefore(th, headRow.lastElementChild);
         }
         headRow.lastElementChild.textContent = claimColumnLabel();
@@ -4942,10 +4942,10 @@
                             '<td class="px-4 py-2.5 text-right">' + m.rejects + '</td>' +
                             '<td class="px-4 py-2.5 text-right">' + m.rate.toFixed(2) + '%</td>' +
                             '<td class="px-4 py-2.5 text-right">' + m.rejectLoss.toFixed(2) + '</td>' +
-                            '<td class="px-4 py-2.5 text-right font-semibold text-blue-700">' + m.claimRejectLoss.toFixed(2) + '</td>' +
                             '<td class="px-4 py-2.5 text-right">' + m.cutbacks + '</td>' +
                             '<td class="px-4 py-2.5 text-right">' + m.cutbackLoss.toFixed(2) + '</td>' +
                             '<td class="px-4 py-2.5 text-right">' + totalLoss.toFixed(2) + '</td>' +
+                            '<td class="px-4 py-2.5 text-right font-semibold text-blue-700">' + m.claimRejectLoss.toFixed(2) + '</td>' +
                             '<td class="px-4 py-2.5 text-center"><span class="' + (claim ? 'claim-highlight' : 'claim-ok') + '">' + (claim ? '⚠️ Yes' : '✓ No') + '</span></td>' +
                         '</tr>';
                 } else {
@@ -4958,8 +4958,8 @@
                             '<td class="px-4 py-2.5 text-right">0</td>' +
                             '<td class="px-4 py-2.5 text-right">0.00%</td>' +
                             '<td class="px-4 py-2.5 text-right">0.00</td>' +
-                            '<td class="px-4 py-2.5 text-right">0.00</td>' +
                             '<td class="px-4 py-2.5 text-right">0</td>' +
+                            '<td class="px-4 py-2.5 text-right">0.00</td>' +
                             '<td class="px-4 py-2.5 text-right">0.00</td>' +
                             '<td class="px-4 py-2.5 text-right">0.00</td>' +
                             '<td class="px-4 py-2.5 text-center"><span class="claim-ok">✓ No</span></td>' +
@@ -4973,7 +4973,7 @@
 
     function exportSupplierReview() {
         var table = document.getElementById('supplierReviewTable');
-        var csv = 'Supplier,Month,Processed,Rejects,Reject Rate (%),Reject Loss (€),Claimable Reject Loss (€),Cutbacks,Cutback Loss (€),Total Loss (€),' + claimColumnLabel() + '\n';
+        var csv = 'Supplier,Month,Processed,Rejects,Reject Rate (%),Reject Loss (£),Cutbacks,Cutback Loss (£),Total Loss (£),Claimable Reject Loss (£),' + claimColumnLabel() + '\n';
         var bodyRows = table.querySelectorAll('tbody tr');
         bodyRows.forEach(function (row) {
             var cells = row.querySelectorAll('td');
