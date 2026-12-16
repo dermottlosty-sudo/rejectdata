@@ -4609,6 +4609,7 @@
     'use strict';
 
     var SHIPMENT_WINDOW_DAYS = 180;
+    var CLAIM_THRESHOLD = 100;
     var DAMAGE_CODES = ['dam', 'dt', 'bp'];
     var missingRows = [];
 
@@ -4656,9 +4657,10 @@
     }
 
     function claimBasisNote() {
-        return isShipmentFilterOn()
+        var basis = isShipmentFilterOn()
             ? 'Rejects, reject rate and reject loss exclude all damage reasons (DAM - Damage, DT - Damaged Tip, BP - Broken Pole) and rejects shipped more than 180 days ago or with no Shipment Date. Claimable reject loss matches.'
             : 'Rejects, reject rate and reject loss count every reject reason. Claimable reject loss excludes all damage reasons; the 180-day shipment rule is off, so shipment age is not applied.';
+        return basis + ' Qualifying claims total only the months where claimable reject loss is over £' + CLAIM_THRESHOLD + ', matching the Claim Indicator column.';
     }
 
     function sumBy(rows, field) {
@@ -4796,6 +4798,11 @@
             var totalRejects = sumBy(rejectRows, 'q');
             var totalRejectLoss = sumBy(rejectRows, 'l');
             var totalClaimRejectLoss = sumBy(claimRows, 'l');
+            // Months the table flags as claimable (claimable reject loss over the threshold).
+            var qualifyingMonths = monthly.filter(function (m) { return m.claimRejectLoss > CLAIM_THRESHOLD; });
+            var totalQualifyingClaimLoss = qualifyingMonths.reduce(function (total, m) {
+                return total + m.claimRejectLoss;
+            }, 0);
             var totalCutbacks = sumBy(cutbackRows, 'q');
             var totalCutbackLoss = sumBy(cutbackRows, 'l');
 
@@ -4806,6 +4813,8 @@
                 totalRejects: totalRejects,
                 totalRejectLoss: totalRejectLoss,
                 totalClaimRejectLoss: totalClaimRejectLoss,
+                totalQualifyingClaimLoss: totalQualifyingClaimLoss,
+                qualifyingMonthCount: qualifyingMonths.length,
                 totalCutbacks: totalCutbacks,
                 totalCutbackLoss: totalCutbackLoss,
                 totalRate: totalProcessed > 0 ? (totalRejects / totalProcessed) * 100 : 0
@@ -4878,7 +4887,8 @@
                         '<div><span class="text-xs text-slate-400">Rejects</span><br><span class="font-bold text-slate-800">' + data.totalRejects + '</span></div>' +
                         '<div><span class="text-xs text-slate-400">Reject Rate</span><br><span class="font-bold ' + rateColor + '">' + data.totalRate.toFixed(2) + '%</span></div>' +
                         '<div><span class="text-xs text-slate-400">Reject Loss (£)</span><br><span class="font-bold text-slate-800">' + data.totalRejectLoss.toFixed(2) + '</span></div>' +
-                        '<div><span class="text-xs text-slate-400">Claimable Reject Loss (£)</span><br><span class="font-bold text-blue-700">' + data.totalClaimRejectLoss.toFixed(2) + '</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Claimable Reject Loss (£)</span><br><span class="font-bold text-blue-700">' + data.totalClaimRejectLoss.toFixed(2) + '</span><br><span class="text-[10px] text-slate-400">all months, no £100 threshold</span></div>' +
+                        '<div><span class="text-xs text-slate-400">Qualifying Claims (£)</span><br><span class="font-bold ' + (data.totalQualifyingClaimLoss > 0 ? 'text-emerald-700' : 'text-slate-800') + '">' + data.totalQualifyingClaimLoss.toFixed(2) + '</span><br><span class="text-[10px] text-slate-400">' + data.qualifyingMonthCount + ' month(s) over £' + CLAIM_THRESHOLD + '</span></div>' +
                         '<div><span class="text-xs text-slate-400">Cutbacks</span><br><span class="font-bold text-slate-800">' + data.totalCutbacks + '</span></div>' +
                         '<div><span class="text-xs text-slate-400">Cutback Loss (£)</span><br><span class="font-bold text-slate-800">' + data.totalCutbackLoss.toFixed(2) + '</span></div>' +
                     '</div>' +
@@ -4933,7 +4943,7 @@
                 var m = monthMap[key];
                 if (m) {
                     var totalLoss = m.rejectLoss + m.cutbackLoss;
-                    var claim = m.claimRejectLoss > 100;
+                    var claim = m.claimRejectLoss > CLAIM_THRESHOLD;
                     rows +=
                         '<tr class="hover:bg-slate-50">' +
                             '<td class="px-4 py-2.5 font-bold text-slate-800">' + sup + '</td>' +
